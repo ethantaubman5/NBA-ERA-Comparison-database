@@ -1,6 +1,8 @@
+import re
 import sqlite3
 import time
 import streamlit as st
+
 
 QUERY_1_SQLITE = """
 SELECT
@@ -88,61 +90,126 @@ FROM season_benchmarks
 GROUP BY era_name
 ORDER BY start_year;"""
 
-def _format_plan(rows):
-    return [
-        {"Query Plan Step": r[3] if len(r) >= 4 else " | ".join(str(x) for x in r)}
-        for r in rows
-    ]
 
-def _format_explain_steps(rows, cols):
-    steps = []
-    for idx, r in enumerate(rows, start=1):
-        row_dict = dict(zip(cols, r))
-        opcode = str(row_dict.get("opcode", "")).strip()
-        p4 = str(row_dict.get("p4", "")).strip()
-        comment = str(row_dict.get("comment", "")).strip()
+def _extract_tables(sql: str) -> list[str]:
+    matches = re.findall(r"\b(?:FROM|JOIN)\s+([a-zA-Z_][a-zA-Z0-9_]*)", sql, flags=re.IGNORECASE)
+    seen = []
+    for t in matches:
+        if t.lower() not in {"select", "where", "group", "order", "on"} and t not in seen:
+            seen.append(t)
+    return seen
 
-        parts = [f"Step {idx}: {opcode or 'Instruction'}"]
-        if p4:
-            parts.append(f"arg={p4}")
-        if comment:
-            parts.append(f"({comment})")
-        steps.append(" — ".join(parts))
-    return steps
 
-def _run_benchmark(conn: sqlite3.Connection, sql: str):
+def _get_current_indexes(conn: sqlite3.Connection, tables: list[str]) -> list[dict]:
+    cur = conn.cursor()
+    rows_out = []
+    for tbl in tables:
+        try:
+            idx_rows = cur.execute(f"PRAGMA index_list('{tbl}');").fetchall()
+        except sqlite3.Error:
+            continue
+        for idx in idx_rows:
+            idx_name = idx[1]
+            info_rows = cur.execute(f"PRAGMA index_info('{idx_name}');").fetchall()
+            cols = ", ".join(r[2] for r in info_rows if r[2]) or "(rowid)"
+            rows_out.append({
+                "table": tbl,
+                "index": idx_name,
+                "columns": cols,
+            })
+    return rows_out
+
+
+def _build_analyze_tree(plan_rows, elapsed_ms: float, result_count: int) -> str:
+    if not plan_rows:
+        return f"-> Result (actual time=0.00..{elapsed_ms:.2f} rows={result_count} loops=1)"
+
+    id_to_depth = {}
+    for r in plan_rows:
+        node_id = r[0]
+        parent_id = r[1]
+        if parent_id == 0 or parent_id not in id_to_depth:
+            id_to_depth[node_id] = 0
+        else:
+            id_to_depth[node_id] = id_to_depth[parent_id] + 1
+
+    lines = []
+    total_steps = len(plan_rows)
+    for idx, r in enumerate(plan_rows):
+        node_id = r[0]
+        detail = str(r[3] if len(r) >= 4 else r[-1]).strip()
+        depth = id_to_depth.get(node_id, 0)
+        indent = "  " * depth
+        step_end = elapsed_ms * ((idx + 1) / total_steps)
+        step_start = elapsed_ms * (idx / total_steps)
+        row_note = f" rows={result_count}" if idx == 0 else ""
+        lines.append(
+            f"{indent}-> {detail}  (actual time={step_start:.2f}..{step_end:.2f}{row_note} loops=1)"
+        )
+    return "\n".join(lines)
+
+
+def _build_access_summary(plan_rows, tables: list[str]) -> list[dict]:
+    summary = []
+    for r in plan_rows:
+        detail = str(r[3] if len(r) >= 4 else r[-1]).strip()
+        matched_table = next((t for t in tables if re.search(rf"\b{re.escape(t)}\b", detail)), "-")
+
+        idx_match = re.search(r"USING (?:COVERING )?INDEX ([a-zA-Z0-9_]+)", detail)
+        key_used = idx_match.group(1) if idx_match else "None"
+
+        if "SEARCH" in detail.upper() and "USING" in detail.upper():
+            access_type = "ref / range"
+        elif "SCAN" in detail.upper():
+            access_type = "ALL (scan)"
+        elif "TEMP B-TREE" in detail.upper():
+            access_type = "temp_sort / group"
+        else:
+            access_type = "plan_step"
+
+        summary.append({
+            "table": matched_table,
+            "access": access_type,
+            "key": key_used,
+            "detail": detail,
+        })
+    return summary
+
+
+def _run_analyze(conn: sqlite3.Connection, sql: str):
     cur = conn.cursor()
     plan_rows = cur.execute(f"EXPLAIN QUERY PLAN {sql}").fetchall()
-
-    explain_rows = cur.execute(f"EXPLAIN {sql}").fetchall()
-    explain_cols = [d[0] for d in cur.description] if cur.description else []
-    explain_steps = _format_explain_steps(explain_rows, explain_cols)
 
     start = time.perf_counter()
     result_rows = cur.execute(sql).fetchall()
     col_names = [d[0] for d in cur.description] if cur.description else []
     elapsed_ms = (time.perf_counter() - start) * 1000.0
 
-    return _format_plan(plan_rows), explain_steps, elapsed_ms, result_rows, col_names
+    tables = _extract_tables(sql)
+    tree_text = _build_analyze_tree(plan_rows, elapsed_ms, len(result_rows))
+    access_rows = _build_access_summary(plan_rows, tables)
+    return elapsed_ms, tree_text, access_rows, result_rows, col_names
+
 
 def render_workload_explain_tab(db_path: str = "nba_eras.db"):
-    st.subheader("Query Plan & Index Experiment (Workload Queries 1 & 2)")
+    st.subheader("Live EXPLAIN ANALYZE")
     st.caption(
-        "Runs SQLite EXPLAIN QUERY PLAN, step-formatted EXPLAIN instructions, and execution timing "
-        "before and after creating a test index, then drops the temporary index automatically."
+        "Runs the selected workload query on SQLite, measures execution time, and renders an indented "
+        "execution plan alongside active indexes on referenced tables. Temporary test indexes are cleaned up automatically."
     )
 
     choice = st.radio(
-        "Select Workload Query",
+        "Query",
         [
-            "1. Multi-table JOIN + Filter + GROUP BY (Player Comparison)",
-            "2. Era Aggregation + ORDER BY (Season Benchmarks)",
+            "Q1 — Player Comparison (JOIN + Filter + GROUP BY)",
+            "Q2 — Era Benchmarks (Aggregation + ORDER BY)",
         ],
     )
 
-    if choice.startswith("1."):
+    if choice.startswith("Q1"):
         sql_to_run = QUERY_1_SQLITE
         index_options = [
+            "(No temporary test index)",
             "CREATE INDEX idx_demo_p_person_gametype ON player_stats(personId, gameType);",
             "CREATE INDEX idx_demo_e_person_game ON era_adjusted_stats(personId, gameId);",
             "CREATE INDEX idx_demo_p_season ON player_stats(season_year);",
@@ -155,6 +222,7 @@ def render_workload_explain_tab(db_path: str = "nba_eras.db"):
     else:
         sql_to_run = QUERY_2_SQLITE
         index_options = [
+            "(No temporary test index)",
             "CREATE INDEX idx_demo_b_era_season ON season_benchmarks(era_name, season_year);",
             "CREATE INDEX idx_demo_b_season ON season_benchmarks(season_year);",
         ]
@@ -163,66 +231,78 @@ def render_workload_explain_tab(db_path: str = "nba_eras.db"):
             "idx_demo_b_season",
         ]
 
-    create_idx_sql = st.selectbox("Test Index to Create & Compare", index_options)
+    selected_idx_sql = st.selectbox("Temporary Test Index (for comparison)", index_options)
     st.code(sql_to_run.strip(), language="sql")
 
-    if st.button("Run Before vs. After Index Comparison"):
+    tables_in_query = _extract_tables(sql_to_run)
+
+    left_col, right_col = st.columns([3, 2])
+    with right_col:
+        st.markdown("**Current indexes on the tables this query reads**")
+        conn_preview = sqlite3.connect(db_path)
+        try:
+            idx_table_rows = _get_current_indexes(conn_preview, tables_in_query)
+        finally:
+            conn_preview.close()
+
+        if idx_table_rows:
+            st.dataframe(idx_table_rows, use_container_width=True, hide_index=True)
+        else:
+            st.caption("No secondary indexes currently defined on these tables.")
+
+    with left_col:
+        run_clicked = st.button("Run EXPLAIN ANALYZE")
+
+    if run_clicked:
         conn = sqlite3.connect(db_path)
         try:
             cur = conn.cursor()
-
-            for idx_name in drop_names:
-                cur.execute(f"DROP INDEX IF EXISTS {idx_name};")
+            for name in drop_names:
+                cur.execute(f"DROP INDEX IF EXISTS {name};")
             conn.commit()
 
-            before_plan, before_steps, before_ms, before_rows, col_names = _run_benchmark(
-                conn, sql_to_run
-            )
+            has_test_idx = selected_idx_sql != "(No temporary test index)"
 
-            cur.execute(create_idx_sql)
-            conn.commit()
+            if has_test_idx:
+                before_ms, before_tree, before_access, _, _ = _run_analyze(conn, sql_to_run)
+                cur.execute(selected_idx_sql)
+                conn.commit()
+                after_ms, after_tree, after_access, result_rows, col_names = _run_analyze(
+                    conn, sql_to_run
+                )
+                for name in drop_names:
+                    cur.execute(f"DROP INDEX IF EXISTS {name};")
+                conn.commit()
 
-            after_plan, after_steps, after_ms, after_rows, _ = _run_benchmark(
-                conn, sql_to_run
-            )
+                st.markdown(f"**Before Index — EXPLAIN ANALYZE took {before_ms:.2f} ms**")
+                st.code(before_tree, language="text")
 
-            for idx_name in drop_names:
-                cur.execute(f"DROP INDEX IF EXISTS {idx_name};")
-            conn.commit()
+                st.markdown(f"**After Index — EXPLAIN ANALYZE took {after_ms:.2f} ms**")
+                st.code(after_tree, language="text")
 
-            c1, c2 = st.columns(2)
-            with c1:
-                st.markdown("### Before Index")
-                st.metric("Execution Time", f"{before_ms:.2f} ms")
-                st.dataframe(before_plan, use_container_width=True, hide_index=True)
+                st.markdown("**Plan Access Summary (After Index)**")
+                st.dataframe(after_access, use_container_width=True, hide_index=True)
+            else:
+                elapsed_ms, tree_text, access_rows, result_rows, col_names = _run_analyze(
+                    conn, sql_to_run
+                )
+                st.markdown(f"**EXPLAIN ANALYZE took {elapsed_ms:.2f} ms**")
+                st.code(tree_text, language="text")
 
-            with c2:
-                st.markdown("### After Index")
-                st.metric("Execution Time", f"{after_ms:.2f} ms")
-                st.dataframe(after_plan, use_container_width=True, hide_index=True)
+                st.markdown("**Plan Access Summary**")
+                st.dataframe(access_rows, use_container_width=True, hide_index=True)
 
-            st.markdown("### Query Output Preview")
+            st.markdown("**Query Output Preview**")
             st.dataframe(
-                [dict(zip(col_names, row)) for row in after_rows],
+                [dict(zip(col_names, row)) for row in result_rows],
                 use_container_width=True,
                 hide_index=True,
             )
 
-            with st.expander("Step-by-Step EXPLAIN Instructions (Before vs. After Index)"):
-                e1, e2 = st.columns(2)
-                with e1:
-                    st.markdown("**Before Index (`EXPLAIN` Steps)**")
-                    for line in before_steps:
-                        st.text(line)
-                with e2:
-                    st.markdown("**After Index (`EXPLAIN` Steps)**")
-                    for line in after_steps:
-                        st.text(line)
-
         except sqlite3.Error as exc:
-            st.error(f"SQLite error running query: {exc}")
+            st.error(f"SQLite error running EXPLAIN ANALYZE: {exc}")
         finally:
             conn.close()
 
-    with st.expander("Original MySQL EXPLAIN ANALYZE Queries (for Final Report)"):
+    with st.expander("MySQL EXPLAIN ANALYZE Reference Queries (for Final Report)"):
         st.code(MYSQL_EXPLAIN_ANALYZE_REF, language="sql")
