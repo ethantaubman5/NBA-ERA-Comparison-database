@@ -2,7 +2,6 @@ import sqlite3
 import time
 import streamlit as st
 
-
 QUERY_1_SQLITE = """
 SELECT
     p.personId,
@@ -181,13 +180,7 @@ def render_workload_explain_tab(db_path: str = "nba_eras.db"):
 
             with c2:
                 st.markdown("### After Index")
-                delta_ms = after_ms - before_ms
-                st.metric(
-                    "Execution Time",
-                    f"{after_ms:.2f} ms",
-                    delta=f"{delta_ms:+.2f} ms",
-                    delta_color="inverse",
-                )
+                st.metric("Execution Time", f"{after_ms:.2f} ms")
                 st.dataframe(after_plan, use_container_width=True)
 
             st.markdown("### Query Output Preview")
