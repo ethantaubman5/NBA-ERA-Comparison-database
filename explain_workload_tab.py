@@ -94,26 +94,42 @@ def _format_plan(rows):
         for r in rows
     ]
 
+def _format_explain_steps(rows, cols):
+    steps = []
+    for idx, r in enumerate(rows, start=1):
+        row_dict = dict(zip(cols, r))
+        opcode = str(row_dict.get("opcode", "")).strip()
+        p4 = str(row_dict.get("p4", "")).strip()
+        comment = str(row_dict.get("comment", "")).strip()
+
+        parts = [f"Step {idx}: {opcode or 'Instruction'}"]
+        if p4:
+            parts.append(f"arg={p4}")
+        if comment:
+            parts.append(f"({comment})")
+        steps.append(" — ".join(parts))
+    return steps
+
 def _run_benchmark(conn: sqlite3.Connection, sql: str):
     cur = conn.cursor()
     plan_rows = cur.execute(f"EXPLAIN QUERY PLAN {sql}").fetchall()
 
     explain_rows = cur.execute(f"EXPLAIN {sql}").fetchall()
     explain_cols = [d[0] for d in cur.description] if cur.description else []
-    explain_formatted = [dict(zip(explain_cols, r)) for r in explain_rows]
+    explain_steps = _format_explain_steps(explain_rows, explain_cols)
 
     start = time.perf_counter()
     result_rows = cur.execute(sql).fetchall()
     col_names = [d[0] for d in cur.description] if cur.description else []
     elapsed_ms = (time.perf_counter() - start) * 1000.0
 
-    return _format_plan(plan_rows), explain_formatted, elapsed_ms, result_rows, col_names
+    return _format_plan(plan_rows), explain_steps, elapsed_ms, result_rows, col_names
 
 def render_workload_explain_tab(db_path: str = "nba_eras.db"):
     st.subheader("Query Plan & Index Experiment (Workload Queries 1 & 2)")
     st.caption(
-        "Runs SQLite EXPLAIN QUERY PLAN, EXPLAIN, and execution timing before and after creating a test index "
-        "for your workload queries, then drops the temporary index automatically."
+        "Runs SQLite EXPLAIN QUERY PLAN, step-formatted EXPLAIN instructions, and execution timing "
+        "before and after creating a test index, then drops the temporary index automatically."
     )
 
     choice = st.radio(
@@ -159,14 +175,14 @@ def render_workload_explain_tab(db_path: str = "nba_eras.db"):
                 cur.execute(f"DROP INDEX IF EXISTS {idx_name};")
             conn.commit()
 
-            before_plan, before_explain, before_ms, before_rows, col_names = _run_benchmark(
+            before_plan, before_steps, before_ms, before_rows, col_names = _run_benchmark(
                 conn, sql_to_run
             )
 
             cur.execute(create_idx_sql)
             conn.commit()
 
-            after_plan, after_explain, after_ms, after_rows, _ = _run_benchmark(
+            after_plan, after_steps, after_ms, after_rows, _ = _run_benchmark(
                 conn, sql_to_run
             )
 
@@ -192,14 +208,16 @@ def render_workload_explain_tab(db_path: str = "nba_eras.db"):
                 hide_index=True,
             )
 
-            with st.expander("Detailed EXPLAIN Output (Before vs. After Index)"):
+            with st.expander("Step-by-Step EXPLAIN Instructions (Before vs. After Index)"):
                 e1, e2 = st.columns(2)
                 with e1:
-                    st.markdown("**Before Index (`EXPLAIN`)**")
-                    st.dataframe(before_explain, use_container_width=True, hide_index=True)
+                    st.markdown("**Before Index (`EXPLAIN` Steps)**")
+                    for line in before_steps:
+                        st.text(line)
                 with e2:
-                    st.markdown("**After Index (`EXPLAIN`)**")
-                    st.dataframe(after_explain, use_container_width=True, hide_index=True)
+                    st.markdown("**After Index (`EXPLAIN` Steps)**")
+                    for line in after_steps:
+                        st.text(line)
 
         except sqlite3.Error as exc:
             st.error(f"SQLite error running query: {exc}")
