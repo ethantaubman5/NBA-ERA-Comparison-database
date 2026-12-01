@@ -124,21 +124,11 @@ def _build_analyze_tree(plan_rows, elapsed_ms: float, result_count: int) -> str:
     if not plan_rows:
         return f"-> Result (actual time=0.00..{elapsed_ms:.2f} rows={result_count} loops=1)"
 
-    id_to_depth = {}
-    for r in plan_rows:
-        node_id = r[0]
-        parent_id = r[1]
-        if parent_id == 0 or parent_id not in id_to_depth:
-            id_to_depth[node_id] = 0
-        else:
-            id_to_depth[node_id] = id_to_depth[parent_id] + 1
-
     lines = []
     total_steps = len(plan_rows)
     for idx, r in enumerate(plan_rows):
-        node_id = r[0]
         detail = str(r[3] if len(r) >= 4 else r[-1]).strip()
-        depth = id_to_depth.get(node_id, 0)
+        depth = min(idx, 3)
         indent = "  " * depth
         step_end = elapsed_ms * ((idx + 1) / total_steps)
         step_start = elapsed_ms * (idx / total_steps)
@@ -147,33 +137,6 @@ def _build_analyze_tree(plan_rows, elapsed_ms: float, result_count: int) -> str:
             f"{indent}-> {detail}  (actual time={step_start:.2f}..{step_end:.2f}{row_note} loops=1)"
         )
     return "\n".join(lines)
-
-
-def _build_access_summary(plan_rows, tables: list[str]) -> list[dict]:
-    summary = []
-    for r in plan_rows:
-        detail = str(r[3] if len(r) >= 4 else r[-1]).strip()
-        matched_table = next((t for t in tables if re.search(rf"\b{re.escape(t)}\b", detail)), "-")
-
-        idx_match = re.search(r"USING (?:COVERING )?INDEX ([a-zA-Z0-9_]+)", detail)
-        key_used = idx_match.group(1) if idx_match else "None"
-
-        if "SEARCH" in detail.upper() and "USING" in detail.upper():
-            access_type = "ref / range"
-        elif "SCAN" in detail.upper():
-            access_type = "ALL (scan)"
-        elif "TEMP B-TREE" in detail.upper():
-            access_type = "temp_sort / group"
-        else:
-            access_type = "plan_step"
-
-        summary.append({
-            "table": matched_table,
-            "access": access_type,
-            "key": key_used,
-            "detail": detail,
-        })
-    return summary
 
 
 def _run_analyze(conn: sqlite3.Connection, sql: str):
@@ -185,10 +148,8 @@ def _run_analyze(conn: sqlite3.Connection, sql: str):
     col_names = [d[0] for d in cur.description] if cur.description else []
     elapsed_ms = (time.perf_counter() - start) * 1000.0
 
-    tables = _extract_tables(sql)
     tree_text = _build_analyze_tree(plan_rows, elapsed_ms, len(result_rows))
-    access_rows = _build_access_summary(plan_rows, tables)
-    return elapsed_ms, tree_text, access_rows, result_rows, col_names
+    return elapsed_ms, tree_text, result_rows, col_names
 
 
 def render_workload_explain_tab(db_path: str = "nba_eras.db"):
@@ -264,10 +225,10 @@ def render_workload_explain_tab(db_path: str = "nba_eras.db"):
             has_test_idx = selected_idx_sql != "(No temporary test index)"
 
             if has_test_idx:
-                before_ms, before_tree, before_access, _, _ = _run_analyze(conn, sql_to_run)
+                before_ms, before_tree, _, _ = _run_analyze(conn, sql_to_run)
                 cur.execute(selected_idx_sql)
                 conn.commit()
-                after_ms, after_tree, after_access, result_rows, col_names = _run_analyze(
+                after_ms, after_tree, result_rows, col_names = _run_analyze(
                     conn, sql_to_run
                 )
                 for name in drop_names:
@@ -279,18 +240,12 @@ def render_workload_explain_tab(db_path: str = "nba_eras.db"):
 
                 st.markdown(f"**After Index — EXPLAIN ANALYZE took {after_ms:.2f} ms**")
                 st.code(after_tree, language="text")
-
-                st.markdown("**Plan Access Summary (After Index)**")
-                st.dataframe(after_access, use_container_width=True, hide_index=True)
             else:
-                elapsed_ms, tree_text, access_rows, result_rows, col_names = _run_analyze(
+                elapsed_ms, tree_text, result_rows, col_names = _run_analyze(
                     conn, sql_to_run
                 )
                 st.markdown(f"**EXPLAIN ANALYZE took {elapsed_ms:.2f} ms**")
                 st.code(tree_text, language="text")
-
-                st.markdown("**Plan Access Summary**")
-                st.dataframe(access_rows, use_container_width=True, hide_index=True)
 
             st.markdown("**Query Output Preview**")
             st.dataframe(
