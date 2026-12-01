@@ -1,11 +1,9 @@
 import pandas as pd
 from database_initialization import _compute_ts_pct, get_connection
 
-
 def _safe_round(series: pd.Series, decimals: int) -> pd.Series:
     numeric = pd.to_numeric(series, errors="coerce").astype("float64")
     return numeric.round(decimals)
-
 
 def rebuild_era_adjusted_stats() -> tuple[int, int]:
     with get_connection() as conn:
@@ -140,7 +138,6 @@ def rebuild_era_adjusted_stats() -> tuple[int, int]:
         conn.commit()
 
     return len(bench_clean), len(adj_clean)
-
 
 if __name__ == "__main__":
     seasons_cnt, rows_cnt = rebuild_era_adjusted_stats()
