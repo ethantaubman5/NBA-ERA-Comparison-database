@@ -1,7 +1,6 @@
 import pandas as pd
 from database_initialization import get_connection
 
-
 def get_player_options() -> pd.DataFrame:
     query = """
         SELECT DISTINCT
@@ -13,7 +12,6 @@ def get_player_options() -> pd.DataFrame:
     """
     with get_connection() as conn:
         return pd.read_sql_query(query, conn)
-
 
 def compare_two_players(
     player1_id: int,
