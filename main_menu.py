@@ -1,5 +1,6 @@
 import pandas as pd
 import streamlit as st
+from explain_workload_tab import render_workload_explain_tab
 from player_comparison import compare_two_players, get_player_options
 from summary_statistics import get_era_summary
 
@@ -120,3 +121,6 @@ def render_app() -> None:
 
     with st.expander("Era Scoring & Efficiency Summary"):
         st.dataframe(get_era_summary(), use_container_width=True, hide_index=True)
+
+    with st.expander("Query Plan & Index Experiment (Before vs. After)"):
+        render_workload_explain_tab("nba_eras.db")

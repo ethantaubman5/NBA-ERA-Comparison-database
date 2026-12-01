@@ -1,7 +1,6 @@
 import pandas as pd
 from database_initialization import get_connection
 
-
 def get_era_summary() -> pd.DataFrame:
     query = """
         SELECT

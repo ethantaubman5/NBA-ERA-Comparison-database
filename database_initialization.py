@@ -49,13 +49,11 @@ TEXT_COLS = [
     "gameDateTimeEst",
 ]
 
-
 def get_connection() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
-
 
 def _resolve_raw_csv() -> Path:
     if RAW_CSV_PATH.exists():
@@ -69,22 +67,18 @@ def _resolve_raw_csv() -> Path:
         return csvs[0]
     raise FileNotFoundError(f"Place your CSV inside {raw_dir}")
 
-
 def _derive_season_year(dt_series: pd.Series) -> pd.Series:
     return dt_series.dt.year.where(dt_series.dt.month >= 10, dt_series.dt.year - 1)
-
 
 def _assign_era(season_year: int) -> str:
     y = int(season_year)
     start = START_SEASON_YEAR + ((y - START_SEASON_YEAR) // 10) * 10
     return f"{start}-{start + 9}"
 
-
 def _compute_ts_pct(points: pd.Series, fga: pd.Series, fta: pd.Series) -> pd.Series:
     denom = 2.0 * (fga.astype("float64") + 0.44 * fta.astype("float64"))
     ts = points.astype("float64") / denom.where(denom > 0)
     return ts.clip(lower=0.0, upper=1.5).round(4)
-
 
 def initialize_database(csv_path: Path | None = None) -> int:
     sql_script = SCHEMA_PATH.read_text(encoding="utf-8")
@@ -209,7 +203,6 @@ def initialize_database(csv_path: Path | None = None) -> int:
         conn.commit()
 
     return len(clean_df)
-
 
 if __name__ == "__main__":
     count = initialize_database()
