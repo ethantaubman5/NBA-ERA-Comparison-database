@@ -3,7 +3,6 @@ from database_initialization import initialize_database
 from era_adjustment import rebuild_era_adjusted_stats
 from main_menu import render_app
 
-
 def run_setup() -> None:
     loaded = initialize_database()
     seasons_cnt, adj_cnt = rebuild_era_adjusted_stats()
