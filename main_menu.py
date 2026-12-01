@@ -3,18 +3,15 @@ import streamlit as st
 from player_comparison import compare_two_players, get_player_options
 from summary_statistics import get_era_summary
 
-
 def _fmt_float(val, decimals: int = 1, default: str = "N/A") -> str:
     if val is None or pd.isna(val):
         return default
     return f"{float(val):.{decimals}f}"
 
-
 def _fmt_signed(val, decimals: int = 2, suffix: str = "", default: str = "N/A") -> str:
     if val is None or pd.isna(val):
         return default
     return f"{float(val):+.{decimals}f}{suffix}"
-
 
 def render_app() -> None:
     st.set_page_config(page_title="NBA Cross-Era Player Comparison", layout="wide")
