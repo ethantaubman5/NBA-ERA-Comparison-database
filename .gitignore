@@ -1,27 +1,27 @@
-# SQLite databases and journal files
+#SQL databases and journal files
 nba_eras.db
 *.db
 *.db-wal
 *.db-shm
 *.db-journal
 
-# Data files (keep raw and cleaned datasets local)
+#Data files 
 data/raw/
 data/cleaned/
 *.csv
 
-# Secrets & environment variables
+#Secrets and environment variables
 .env
 .envrc
 .streamlit/secrets.toml
 
-# Python virtual environments & cache
+#Python virtual environments and cache
 .venv/
 venv/
 env/
 __pycache__/
 *.py[cod]
 
-# Jupyter & editor temp files
+#Juypter and editor temp files
 .ipynb_checkpoints/
 tempCodeRunnerFile.py
