@@ -7,7 +7,7 @@ MYSQL_CONFIG = {
     "host": "localhost",
     "port": 3306,
     "user": "root",
-    "password": "DSCI551",
+    "password": os.getenv("MYSQL_PASSWORD", ""),
     "database": "nba_eras",
 }
 
