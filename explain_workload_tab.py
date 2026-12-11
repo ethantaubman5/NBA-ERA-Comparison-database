@@ -53,6 +53,30 @@ ORDER BY start_year
 """
 
 
+def _normalize_mysql_target(host: object, database: object) -> tuple[str, str]:
+    clean_host = str(host).strip() if host is not None else ""
+    clean_db = str(database).strip() if database is not None else ""
+
+    if clean_host.lower() == "nba_eras" and clean_db.lower() != "nba_eras":
+        return "localhost", "nba_eras"
+    if not clean_host or clean_host.lower() == "nba_eras":
+        clean_host = "localhost"
+    if not clean_db:
+        clean_db = "nba_eras"
+    return clean_host, clean_db
+
+
+def _connect_mysql(host: str, port: int, user: str, password: str, database: str):
+    resolved_host, resolved_db = _normalize_mysql_target(host, database)
+    return mysql.connector.connect(
+        host=resolved_host,
+        port=int(port),
+        user=str(user).strip() or "root",
+        password=password or "",
+        database=resolved_db,
+    )
+
+
 def _extract_tables(sql: str) -> list[str]:
     matches = re.findall(
         r"\b(?:FROM|JOIN)\s+([a-zA-Z_][a-zA-Z0-9_]*)", sql, flags=re.IGNORECASE
@@ -132,15 +156,19 @@ def render_workload_explain_tab(
         st.error("Install `mysql-connector-python` first (`pip install mysql-connector-python`).")
         return
 
+    safe_host, safe_database = _normalize_mysql_target(host, database)
+
     with st.expander("MySQL Connection Settings", expanded=not bool(password)):
         c1, c2, c3 = st.columns(3)
-        db_host = c1.text_input("Host", value=host)
-        db_port = c2.number_input("Port", value=port, min_value=1, max_value=65535)
-        db_name = c3.text_input("Database", value=database)
+        raw_db_host = c1.text_input("Host", value=safe_host)
+        db_port = c2.number_input("Port", value=int(port), min_value=1, max_value=65535)
+        raw_db_name = c3.text_input("Database", value=safe_database)
 
         c4, c5 = st.columns(2)
         db_user = c4.text_input("User", value=user)
         db_password = c5.text_input("Password", value=password, type="password")
+
+    db_host, db_name = _normalize_mysql_target(raw_db_host, raw_db_name)
 
     choice = st.radio(
         "Query",
@@ -154,7 +182,7 @@ def render_workload_explain_tab(
         sql_to_run = QUERY_1_MYSQL
         index_options = [
             "(No temporary test index)",
-            "CREATE INDEX idx_demo_p_person_gametype ON player_stats(personId, gameType);",
+            "CREATE INDEX idx_demo_p_person_gametype ON player_stats(personId, gameType(32));",
             "CREATE INDEX idx_demo_e_person_game ON era_adjusted_stats(personId, gameId);",
             "CREATE INDEX idx_demo_p_season ON player_stats(season_year);",
         ]
@@ -167,7 +195,7 @@ def render_workload_explain_tab(
         sql_to_run = QUERY_2_MYSQL
         index_options = [
             "(No temporary test index)",
-            "CREATE INDEX idx_demo_b_era_season ON season_benchmarks(era_name, season_year);",
+            "CREATE INDEX idx_demo_b_era_season ON season_benchmarks(era_name(32), season_year);",
             "CREATE INDEX idx_demo_b_season ON season_benchmarks(season_year);",
         ]
         demo_targets = [
@@ -184,7 +212,7 @@ def render_workload_explain_tab(
     with right_col:
         st.markdown("**Current indexes on referenced tables**")
         try:
-            conn_prev = mysql.connector.connect(
+            conn_prev = _connect_mysql(
                 host=db_host,
                 port=int(db_port),
                 user=db_user,
@@ -210,7 +238,7 @@ def render_workload_explain_tab(
 
     if run_clicked:
         try:
-            conn = mysql.connector.connect(
+            conn = _connect_mysql(
                 host=db_host,
                 port=int(db_port),
                 user=db_user,
