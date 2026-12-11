@@ -1,50 +1,43 @@
 # NBA Cross-Era Player Comparison & Query Workload Analysis (DSCI 551)
 
-A relational data pipeline and interactive Streamlit application for comparing NBA player statistics across eras using season-level benchmarks, era-adjusted metrics, and live MySQL `EXPLAIN ANALYZE` execution plans.
+Project for comparing NBA player stats across eras using season benchmarks, era-adjusted numbers, and MySQL `EXPLAIN ANALYZE` plans through a Streamlit app.
 
-## Architecture Overview
+## How It's Set Up
 
-* **SQLite (`nba_eras.db`):** Serves as the local analytical store for initialization, era-adjustment calculations, player comparisons, and era summary views.
-* **MySQL (`nba_eras`):** Stores the InnoDB relational schema with primary keys, foreign keys, and secondary indexes loaded in dependency order (`season_benchmarks` -> `player_stats` -> `era_adjusted_stats`) for query execution and `EXPLAIN ANALYZE` benchmarking.
-* **Streamlit Interface:** Provides side-by-side player comparisons (`Regular Season`, `Playoffs`, `All Games`), era summary statistics, and an interactive tab to run `EXPLAIN ANALYZE` with temporary index experiments.
+* **SQLite (`nba_eras.db`):** Local store for setting up tables, running era adjustments, and powering player comparisons and era summaries in the app.
+* **MySQL (`nba_eras`):** `InnoDB` database with primary keys, foreign keys, and secondary indexes loaded in dependency order (`season_benchmarks` -> `player_stats` -> `era_adjusted_stats`) for running `EXPLAIN ANALYZE` benchmarks.
+* **Streamlit App:** Lets you compare two players across `Regular Season`, `Playoffs`, and `All Games`, view era summary stats, and test `EXPLAIN ANALYZE` before and after temporary indexes.
 
-## Key Project Files
+## Files in the Project
 
-* `main.py` — CLI entry point (`--init` to initialize SQLite tables and era-adjusted stats; default mode launches the Streamlit app).
-* `main_menu.py` — Streamlit UI for player selection, game-type filtering, metric cards, era summaries, and the `EXPLAIN ANALYZE` tab.
-* `database_initialization.py` — Initializes SQLite tables (`schema.sql`) and loads/cleans raw NBA player-game records.
-* `era_adjustment.py` — Computes `season_benchmarks` and populates `era_adjusted_stats` (`points_adj`, `assists_adj`, `rebounds_adj`, `ts_pct_diff`).
-* `player_comparison.py` — Queries SQLite for player dropdown options and career/era-adjusted player comparisons.
+* `main.py` — Runs `--init` to build SQLite tables and era-adjusted stats, or starts the Streamlit app by default.
+* `main_menu.py` — Streamlit UI for picking players, filtering game types, viewing metrics and era summaries, and opening the `EXPLAIN ANALYZE` tab.
+* `database_initialization.py` — Sets up SQLite tables from `schema.sql` and loads/cleans raw NBA player-game data.
+* `era_adjustment.py` — Builds `season_benchmarks` and calculates `era_adjusted_stats` (`points_adj`, `assists_adj`, `rebounds_adj`, `ts_pct_diff`).
+* `player_comparison.py` — Queries SQLite for player choices and side-by-side player comparisons.
 * `summary_statistics.py` — Queries SQLite `season_benchmarks` grouped by era.
-* `load_sqlite_to_mysql.py` — Recreates MySQL `nba_eras` tables in `LOAD_ORDER` (`season_benchmarks`, `player_stats`, `era_adjusted_stats`) with `InnoDB` keys, foreign keys, and indexes, then batch-inserts rows from `nba_eras.db`.
-* `explain_workload_tab.py` — Runs MySQL `EXPLAIN ANALYZE` on benchmark queries (`Q1` and `Q2`) before and after creating/dropping temporary test indexes.
-* `schema.sql` — Relational schema definitions and index statements.
-* `requirements.txt` — Python dependencies (`pandas`, `mysql-connector-python`, `streamlit`).
+* `load_sqlite_to_mysql.py` — Drops/recreates MySQL `nba_eras` tables in `LOAD_ORDER` (`season_benchmarks`, `player_stats`, `era_adjusted_stats`) with `InnoDB` keys, foreign keys, and indexes, then inserts rows from `nba_eras.db` in batches.
+* `explain_workload_tab.py` — Runs MySQL `EXPLAIN ANALYZE` on Q1 and Q2 before and after adding/removing temporary indexes.
+* `schema.sql` — Table and index definitions.
+* `requirements.txt` — Python packages (`pandas`, `mysql-connector-python`, `streamlit`).
 
-## Setup & Execution
+## Running It
 
-### 1. Install Dependencies
+### 1. Install packages
 
-pip install -r requirements.txt
+py -m pip install -r requirements.txt
 
-### 2. Initialize SQLite & Build Era-Adjusted Stats
+### 2. Build SQLite database and era-adjusted stats
 
-python main.py --init
+py main.py --init
 
-### 3. Load Data into MySQL (`nba_eras`)
+### 3. Load data into MySQL (`nba_eras`)
 
-Ensure the `nba_eras` database exists in MySQL and set `MYSQL_PASSWORD` if your `root` user requires a password:
+Make sure the `nba_eras` database exists in MySQL first, then set `MYSQL_PASSWORD` if needed and run the loader:
 
 $env:MYSQL_PASSWORD="your_mysql_password"
-python load_sqlite_to_mysql.py
+py load_sqlite_to_mysql.py
 
-### 4. Run the Streamlit Dashboard
+### 4. Start the Streamlit app
 
-streamlit run main.py
-
-## Query Workload & Benchmarking
-
-* **Q1 (Player Comparison):** Joins `player_stats`, `era_adjusted_stats`, and `season_benchmarks`, filters by `personId` and `gameType`, and aggregates raw vs. era-adjusted scoring and true shooting efficiency.
-* **Q2 (Era Benchmarks):** Aggregates `season_benchmarks` by `era_name` and orders by `start_year`.
-
-Open the **Query Plan & Index Experiment (Before vs. After)** section in the app to capture before-and-after `EXPLAIN ANALYZE` execution plans for Q1 and Q2.
+py -m streamlit run main.py
