@@ -1,69 +1,50 @@
-# NBA Era Comparison Database
+# NBA Cross-Era Player Comparison & Query Workload Analysis (DSCI 551)
 
-This project builds a relational database and analytical application for comparing NBA player performance across historical and modern eras using era-adjusted statistics and volume-weighted shooting metrics.
+A relational data pipeline and interactive Streamlit application for comparing NBA player statistics across eras using season-level benchmarks, era-adjusted metrics, and live MySQL `EXPLAIN ANALYZE` execution plans.
 
-## Features
+## Architecture Overview
 
-The application covers the core pipeline and interactive analysis workflow for cross-era NBA evaluation:
+* **SQLite (`nba_eras.db`):** Serves as the local analytical store for initialization, era-adjustment calculations, player comparisons, and era summary views.
+* **MySQL (`nba_eras`):** Stores the InnoDB relational schema with primary keys, foreign keys, and secondary indexes loaded in dependency order (`season_benchmarks` -> `player_stats` -> `era_adjusted_stats`) for query execution and `EXPLAIN ANALYZE` benchmarking.
+* **Streamlit Interface:** Provides side-by-side player comparisons (`Regular Season`, `Playoffs`, `All Games`), era summary statistics, and an interactive tab to run `EXPLAIN ANALYZE` with temporary index experiments.
 
-- **ETL & Era Adjustment**: Processes ~1.68M raw NBA box-score rows into normalized tables (`player_stats`, `season_benchmarks`, and `era_adjusted_stats`) with season benchmarks, era normalization, and volume-weighted True Shooting Percentage (`TS%`).
-- **Player Comparison**: Compares players across eras using raw and era-adjusted per-game stats (`PPG`, `APG`, `RPG`) and shooting efficiency relative to era benchmarks, with filtering by game type (`Regular Season`, `Playoffs`, `All Games`).
-- **Summary Statistics**: Generates aggregated era-level and season-level summaries using `GROUP BY`, `SUM`, `AVG`, `COUNT`, and `ORDER BY`.
-- **Query Plan & Index Analysis**: Includes SQL workload queries and index definitions for evaluating physical database design and execution plans.
+## Key Project Files
 
-## File Structure
+* `main.py` — CLI entry point (`--init` to initialize SQLite tables and era-adjusted stats; default mode launches the Streamlit app).
+* `main_menu.py` — Streamlit UI for player selection, game-type filtering, metric cards, era summaries, and the `EXPLAIN ANALYZE` tab.
+* `database_initialization.py` — Initializes SQLite tables (`schema.sql`) and loads/cleans raw NBA player-game records.
+* `era_adjustment.py` — Computes `season_benchmarks` and populates `era_adjusted_stats` (`points_adj`, `assists_adj`, `rebounds_adj`, `ts_pct_diff`).
+* `player_comparison.py` — Queries SQLite for player dropdown options and career/era-adjusted player comparisons.
+* `summary_statistics.py` — Queries SQLite `season_benchmarks` grouped by era.
+* `load_sqlite_to_mysql.py` — Recreates MySQL `nba_eras` tables in `LOAD_ORDER` (`season_benchmarks`, `player_stats`, `era_adjusted_stats`) with `InnoDB` keys, foreign keys, and indexes, then batch-inserts rows from `nba_eras.db`.
+* `explain_workload_tab.py` — Runs MySQL `EXPLAIN ANALYZE` on benchmark queries (`Q1` and `Q2`) before and after creating/dropping temporary test indexes.
+* `schema.sql` — Relational schema definitions and index statements.
+* `requirements.txt` — Python dependencies (`pandas`, `mysql-connector-python`, `streamlit`).
 
-- `main.py` - entry point for initializing or launching the application
-- `main_menu.py` - interactive interface and navigation across features
-- `config.py` - global configuration settings and database connection parameters
-- `schema.sql` - SQL script that defines tables, keys, constraints, and indexes
-- `database_initialization.py` - connects to the database, runs schema setup, and loads processed data
-- `era_adjustment.py` - computes season benchmarks and era-adjusted player statistics
-- `player_comparison.py` - runs cross-era player comparison queries and metrics
-- `summary_statistics.py` - generates era and aggregate summary statistics
-- `query_plan_analysis.sql` - workload queries and `EXPLAIN` / `EXPLAIN ANALYZE` statements for physical-design evaluation
-- `requirements.txt` - Python package dependencies required to run the project
+## Setup & Execution
 
-## Data Storage
+### 1. Install Dependencies
 
-Application data is stored in a local `nba_eras.db` SQLite database file (`*.db` and SQLite journal files are ignored in Git via `.gitignore`).
-
-If you want to rebuild the local database from scratch, remove `nba_eras.db` and re-run the database initialization step so the schema and tables are recreated cleanly.
-
-## How to Run NBA Era Comparison Database
-
-If you do not have `pip` installed, see the official installation guide:
-
-https://pip.pypa.io/en/stable/installation/
-
-After installing `pip`, follow these steps in your terminal or PowerShell:
-
-1. Navigate to your target directory and clone the repository:
-
-```powershell
-git clone [https://github.com/ethantaubman5/NBA-ERA-Comparison-database.git](https://github.com/ethantaubman5/NBA-ERA-Comparison-database.git)
-```
-
-2. Move into the root project directory:
-
-```powershell
-cd NBA-ERA-Comparison-database
-```
-
-3. Install the required dependencies:
-
-```powershell
 pip install -r requirements.txt
-```
 
-4. Run the application:
+### 2. Initialize SQLite & Build Era-Adjusted Stats
 
-```powershell
-python main.py
-```
+python main.py --init
 
-Or launch the Streamlit interface directly if `main.py` does not start Streamlit automatically:
+### 3. Load Data into MySQL (`nba_eras`)
 
-```powershell
-python -m streamlit run main.py
-```
+Ensure the `nba_eras` database exists in MySQL and set `MYSQL_PASSWORD` if your `root` user requires a password:
+
+$env:MYSQL_PASSWORD="your_mysql_password"
+python load_sqlite_to_mysql.py
+
+### 4. Run the Streamlit Dashboard
+
+streamlit run main.py
+
+## Query Workload & Benchmarking
+
+* **Q1 (Player Comparison):** Joins `player_stats`, `era_adjusted_stats`, and `season_benchmarks`, filters by `personId` and `gameType`, and aggregates raw vs. era-adjusted scoring and true shooting efficiency.
+* **Q2 (Era Benchmarks):** Aggregates `season_benchmarks` by `era_name` and orders by `start_year`.
+
+Open the **Query Plan & Index Experiment (Before vs. After)** section in the app to capture before-and-after `EXPLAIN ANALYZE` execution plans for Q1 and Q2.
